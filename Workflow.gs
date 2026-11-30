@@ -42,8 +42,8 @@ function withLock_(fn) {
 /* ------------------------------------------------------------------ routing */
 
 /**
- * Moves a clearance forward: finds the lowest step that is not fully cleared, emails any of its
- * signatories that have not been sent yet, updates the stage highlight, or completes the request.
+ * Moves a clearance forward: emails every waiting signatory whose prerequisites are done (Parts II
+ * and III run in parallel), updates the stage and highlight, or completes the request.
  */
 function advance_(ref) {
   const req = getRequest_(ref);
@@ -59,13 +59,11 @@ function advance_(ref) {
     return;
   }
 
-  const step = Math.min.apply(null, open.map((s) => Number(s.Step)));
-  const part = open.find((s) => Number(s.Step) === step).Part;
-  if (req.Stage !== part) updateRow_('Requests', req._row, { Stage: part });
-  highlightStage_(ss, part);
-
-  const toSend = sigs.filter((s) => Number(s.Step) === step &&
-    (s.Status === SIG_STATUS.WAITING || s.Status === SIG_STATUS.QUEUED));
+  const toSend = sigs.filter((s) => (s.Status === SIG_STATUS.WAITING || s.Status === SIG_STATUS.QUEUED) &&
+    isCurrentStep_(s, sigs));
+  const stage = currentStage_(sigs);
+  if (req.Stage !== stage) updateRow_('Requests', req._row, { Stage: stage });
+  highlightStage_(ss, partStates_(sigs));
   if (!toSend.length) return;
 
   const now = new Date();
@@ -92,9 +90,47 @@ function availableActions_(sig) {
   return [];
 }
 
-/** True when every signatory of an earlier step is done (e.g. Part V waits for a reopened Part III row). */
+/** True when every row this row waits for is done (e.g. Part V waits for a reopened Part III row). */
 function isCurrentStep_(sig, sigs) {
-  return !sigs.some((s) => Number(s.Step) < Number(sig.Step) && !isDone_(s));
+  return depsOf_(sig['Row ID']).every((id) => {
+    const d = sigs.find((s) => s['Row ID'] === id);
+    return !d || isDone_(d);
+  });
+}
+
+/** Rows that (directly or indirectly) wait for `rowId`. */
+function dependentsOf_(rowId) {
+  const out = new Set();
+  let frontier = [rowId];
+  while (frontier.length) {
+    const next = [];
+    SIGNATORY_ROWS.forEach((r) => {
+      if (!out.has(r.rowId) && frontier.some((f) => depsOf_(r.rowId).indexOf(f) >= 0)) {
+        out.add(r.rowId);
+        next.push(r.rowId);
+      }
+    });
+    frontier = next;
+  }
+  return Array.from(out);
+}
+
+/** Parts with rows awaiting action now, e.g. "II+III" (stored in Requests → Stage). */
+function currentStage_(sigs) {
+  const parts = PART_ORDER.filter((p) => sigs.some((s) => s.Part === p && !isDone_(s) && isCurrentStep_(s, sigs)));
+  return parts.length ? parts.join('+') : 'COMPLETED';
+}
+
+/** { II: 'DONE' | 'CURRENT' | '', … } for the live-form Part highlights. */
+function partStates_(sigs) {
+  const st = {};
+  PART_ORDER.forEach((p) => {
+    const rows = sigs.filter((s) => s.Part === p);
+    if (rows.length && rows.every(isDone_)) st[p] = 'DONE';
+    else if (rows.some((s) => !isDone_(s) && isCurrentStep_(s, sigs))) st[p] = 'CURRENT';
+    else st[p] = '';
+  });
+  return st;
 }
 
 function isTrue_(v) {
@@ -108,7 +144,7 @@ function isAssigned_(sig, email) {
 }
 
 /** Records an officer's action from the portal. Returns a confirmation message. */
-function applyAction_(user, ref, rowId, action, details) {
+function applyAction_(user, ref, rowId, action, details, file) {
   return withLock_(() => {
     const def = ACTIONS[action];
     if (!def) throw new Error('Unknown action.');
@@ -145,6 +181,16 @@ function applyAction_(user, ref, rowId, action, details) {
       throw new Error(`Please give specific details (at least ${ECL.MIN_DETAILS_LENGTH} characters): the item and the action the employee must take.`);
     }
 
+    // Part II (Supervisor / Head of Office): the turnover report is required to clear.
+    let attachmentUrl = '';
+    if (needsTurnover_(sig.Part, action)) {
+      const errs = [];
+      const upload = uploadOrNull_(file, 'Turnover report', errs);
+      if (errs.length) throw new Error(errs.join(' '));
+      if (!upload) throw new Error('Please attach the employee\'s turnover report before clearing.');
+      attachmentUrl = saveTurnoverReport_(req, sig, upload);
+    }
+
     const now = new Date();
     const isAlt = String(sig['Officer Email']).toLowerCase() !== user;
     const signer = isAlt ? `${sig['Alternate Name'] || user} (alternate)` : sig['Officer Name'];
@@ -153,6 +199,7 @@ function applyAction_(user, ref, rowId, action, details) {
       Details: def.needsDetails ? text : '',
       Notation: def.result === SIG_STATUS.CLEARED ? `Electronically signed by ${signer} · ${fmtDateTime_(now)}` : '',
     };
+    if (attachmentUrl) changes['Attachment URL'] = attachmentUrl;
     updateRow_('Signatories', sig._row, changes);
     Object.assign(sig, changes);
 
@@ -191,16 +238,17 @@ function adminReopen_(admin, ref, rowId, reason) {
     updateRow_('Signatories', sig._row, changes);
     Object.assign(sig, changes);
 
-    // Later steps that were sent but not acted on go back to waiting.
-    sigs.filter((s) => Number(s.Step) > Number(sig.Step) && s.Status === SIG_STATUS.SENT).forEach((s) => {
+    // Rows that wait for this one and were sent but not acted on go back to waiting.
+    const later = dependentsOf_(rowId);
+    sigs.filter((s) => later.indexOf(s['Row ID']) >= 0 && s.Status === SIG_STATUS.SENT).forEach((s) => {
       updateRow_('Signatories', s._row, { Status: SIG_STATUS.WAITING, 'Sent At': '', 'Due At': '' });
       s.Status = SIG_STATUS.WAITING;
     });
-    updateRow_('Requests', req._row, { Status: 'IN_PROGRESS', Stage: sig.Part, 'Completed At': '' });
+    updateRow_('Requests', req._row, { Status: 'IN_PROGRESS', Stage: currentStage_(sigs), 'Completed At': '' });
 
     const ss = SpreadsheetApp.openById(req['Live Form ID']);
     renderSignatory_(ss, sig, sigs);
-    highlightStage_(ss, sig.Part);
+    highlightStage_(ss, partStates_(sigs));
     audit_(ref, admin, 'REOPEN', { row: rowId, reason: why });
 
     notifyOfficers_(req, [sig], due, { reopenReason: why });

@@ -141,3 +141,23 @@ function saveSeparationDocs_(ref, data) {
   shareViewOnly_(folder.getId(), settingList_('HRMDD_ADMINS').concat(settingList_('RSP_USERS')));
   return result;
 }
+
+/** Folder of a clearance's supporting documents (created if an older clearance has none). */
+function docsFolder_(req) {
+  const m = String(req['Documents Folder URL'] || '').match(/folders\/([A-Za-z0-9_-]+)/);
+  if (m) return DriveApp.getFolderById(m[1]);
+  const folder = DriveApp.getFolderById(prop_('FOLDER_DOCS'))
+    .createFolder(`${req['Ref No']} — ${req['Employee Name (HRIS)']}`);
+  updateRow_('Requests', req._row, { 'Documents Folder URL': folder.getUrl() });
+  req['Documents Folder URL'] = folder.getUrl();
+  shareViewOnly_(folder.getId(), settingList_('HRMDD_ADMINS').concat(settingList_('RSP_USERS')));
+  return folder;
+}
+
+/** Saves a turnover report uploaded by the Supervisor or Head of Office; returns its URL. */
+function saveTurnoverReport_(req, sig, upload) {
+  const ext = (String(upload.name).match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0];
+  const name = `${req['Ref No']} — Turnover Report — ${sig.Office}${ext}`;
+  const blob = Utilities.newBlob(Utilities.base64Decode(upload.data), upload.type, name);
+  return docsFolder_(req).createFile(blob).getUrl();
+}

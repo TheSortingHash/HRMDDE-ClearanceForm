@@ -49,7 +49,8 @@ function fastForward_(ref, targetPart, actor) {
     const sigs = getSignatories_(ref);
     const ss = SpreadsheetApp.openById(req['Live Form ID']);
     const now = new Date();
-    const rows = sigs.filter((s) => Number(s.Step) < target.step && !isDone_(s));
+    const before = PART_ORDER.slice(0, PART_ORDER.indexOf(targetPart));
+    const rows = sigs.filter((s) => before.indexOf(s.Part) >= 0 && !isDone_(s));
     if (!rows.length) throw new Error(`${ref} is already at Part ${targetPart} or later.`);
     rows.forEach((s) => {
       const changes = {

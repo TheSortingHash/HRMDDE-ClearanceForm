@@ -53,6 +53,7 @@ function portalData() {
         actions: (current ? availableActions_(s) : []).map((a) => ({
           key: a, label: ACTIONS[a].button, color: ACTIONS[a].color,
           needsDetails: !!ACTIONS[a].needsDetails, prompt: ACTIONS[a].prompt || '', full: ACTIONS[a].label,
+          needsFile: needsTurnover_(s.Part, a),
         })),
       });
     });
@@ -74,8 +75,8 @@ function portalData() {
   };
 }
 
-function portalAct(ref, rowId, action, details) {
-  const message = applyAction_(requirePortalUser_(), ref, rowId, action, details);
+function portalAct(ref, rowId, action, details, file) {
+  const message = applyAction_(requirePortalUser_(), ref, rowId, action, details, file);
   return { message, data: portalData() };
 }
 
@@ -108,7 +109,7 @@ function adminData() {
 
   const verifyBase = setting_('VERIFY_URL');
   const list = readObjects_('Requests').map((r) => {
-    const sigs = (bySig[r['Ref No']] || []).sort((a, b) => Number(a.Step) - Number(b.Step));
+    const sigs = (bySig[r['Ref No']] || []).sort((a, b) => rowOrder_(a['Row ID']) - rowOrder_(b['Row ID']));
     return {
       ...requestView_(r),
       done: sigs.filter(isDone_).length,
@@ -122,7 +123,7 @@ function adminData() {
         rowId: s['Row ID'], part: s.Part, office: s.Office, officer: s['Officer Name'],
         email: s['Officer Email'], status: s.Status, sentAt: fmtDate_(s['Sent At']), dueAt: fmtDate_(s['Due At']),
         actedAt: fmtDateTime_(s['Action At']), actedBy: s['Acted By'] || '', details: s.Details || '',
-        notation: s.Notation || '',
+        notation: s.Notation || '', attachment: s['Attachment URL'] || '',
         reopenable: r.Status !== 'COMPLETED' && [SIG_STATUS.CLEARED, SIG_STATUS.DEEMED_CLEARED,
           SIG_STATUS.NOT_CLEARED, SIG_STATUS.HOLD].indexOf(s.Status) >= 0,
       })),

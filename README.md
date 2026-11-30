@@ -87,11 +87,17 @@ in this repository.
 
 | Stage | Signatories | Buttons | Deemed clearance |
 |---|---|---|---|
-| Part II | Immediate Supervisor **then** Head of Office (sequential) | Cleared / Not Cleared / On OB-Leave | Yes: 3 working days, or 7 if on OB/leave |
-| Part III | All 8 office rows **in parallel**; officers with several rows get one email with buttons per row | Cleared / Not Cleared / On OB-Leave | Yes: 3 working days, or 7 if on OB/leave |
+| Part II | Immediate Supervisor **then** Head of Office. **Starts at filing, in parallel with Part III.** Clearing requires uploading the **turnover report** | Cleared (+ turnover report) / Not Cleared / On OB-Leave | Yes: 3 working days, or 7 if on OB/leave |
+| Part III | All 9 office rows **in parallel**, from filing; officers with several rows get one email with buttons per row | Cleared / Not Cleared / On OB-Leave | Yes: 3 working days, or 7 if on OB/leave |
 | Part IV | Internal Affairs / Legal | No Pending Case / With Pending Admin Case / With Ongoing Investigation | No |
 | Part V | Acting Executive Vice President | Certify / Hold (remarks go to HRMDD **and** the employee) | No |
 
+- **Routing:** Parts II and III start together when the clearance is filed. Part IV starts when every Part II and
+  Part III row is cleared, and Part V after Part IV. The dependencies are set in `SIGNATORY_ROWS`
+  (`after` / `afterParts`, in Config.gs). The live form highlights every Part in progress in gold.
+- **Turnover report:** when the Immediate Supervisor or Head of Office clicks **Cleared**, the portal requires a
+  file (PDF, Word, JPG or PNG, up to 10 MB). It is filed in `Supporting Documents/<Ref> — <Name>/`, linked on the
+  dashboard, and noted in the employee's update. Deemed clearance (no action) does not require it.
 - Working days exclude weekends and the dates in the HRMDD-maintained Holidays sheet.
 - Reminders: day 2 for Parts II and III. Parts IV and V get a reminder every 2 working days,
   cc clearance@dap.edu.ph.

@@ -12,7 +12,7 @@ const DB_SCHEMA = {
     'Revoked At', 'Revoke Reason', 'Documents Folder URL', 'Notice of Separation URL', 'CS Form 10 URL'],
   Signatories: ['Ref No', 'Row ID', 'Part', 'Step', 'Office', 'Officer Name', 'Officer Email',
     'Alternate Name', 'Alternate Email', 'Status', 'Sent At', 'Due At', 'Extended', 'Action',
-    'Action At', 'Acted By', 'Details', 'Notation', 'Last Reminder At'],
+    'Action At', 'Acted By', 'Details', 'Notation', 'Last Reminder At', 'Attachment URL'],
   Officers: ['Row ID', 'Part', 'Group', 'Office / Unit', 'Officer Name', 'Officer Title', 'Officer Email',
     'Alternate Name', 'Alternate Email', 'Active'],
   // Employee directory for intake autofill (same layout as the E-Payment Hub Payee_Database).

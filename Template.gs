@@ -229,16 +229,17 @@ function fillLiveForm_(ss, req, signatories) {
     cell.setValue(s.title ? `${s.name}\n${s.title}` : s.name);
   });
 
-  highlightStage_(ss, 'II');
+  highlightStage_(ss, { II: 'CURRENT', III: 'CURRENT', IV: '', V: '' }); // Parts II and III start together
 }
 
-/** Colours Part headers: done = green, current = gold. stage 'COMPLETED' = all green. */
-function highlightStage_(ss, stage) {
-  const idx = stage === 'COMPLETED' ? PART_ORDER.length : PART_ORDER.indexOf(stage);
-  PART_ORDER.forEach((p, i) => {
-    let bg = null;
-    if (i < idx) bg = STAGE_COLORS.DONE;
-    else if (i === idx) bg = STAGE_COLORS.CURRENT;
+/**
+ * Colours Part headers: done = green, current = gold.
+ * `states` is 'COMPLETED' (all green) or a map { II: 'DONE' | 'CURRENT' | '', … } (see partStates_).
+ */
+function highlightStage_(ss, states) {
+  PART_ORDER.forEach((p) => {
+    const st = states === 'COMPLETED' ? 'DONE' : (states && states[p]) || '';
+    const bg = st === 'DONE' ? STAGE_COLORS.DONE : st === 'CURRENT' ? STAGE_COLORS.CURRENT : null;
     ss.getRangeByName('ECL_HDR_' + p).setBackground(bg);
   });
 }

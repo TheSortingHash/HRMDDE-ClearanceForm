@@ -103,6 +103,11 @@
       <textarea id="mDetails"></textarea>
       <div class="count" id="mCount"></div>
     </div>
+    <div id="mFileWrap" class="hidden">
+      <p style="font-weight:bold; font-size:14px; margin:12px 0 6px;">Turnover report <span style="color:#B3261E">*</span></p>
+      <input type="file" id="mFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png">
+      <div class="count" style="text-align:left">The employee's turnover of duties, documents and property. PDF, Word, JPG or PNG, up to 10 MB.</div>
+    </div>
     <div class="row">
       <button class="btn ghost" id="mCancel">Cancel</button>
       <button class="btn gold" id="mOk">Confirm</button>
@@ -208,19 +213,23 @@
 
   /* ---------------- modal */
   var pendingSubmit = null;
-  function openModal(title, html, prompt, minLen, onOk) {
+  function openModal(title, html, prompt, minLen, onOk, needsFile) {
     $('mTitle').textContent = title;
     $('mText').innerHTML = html;
     $('mDetails').value = '';
+    $('mFile').value = '';
     $('mDetailsWrap').classList.toggle('hidden', !prompt);
+    $('mFileWrap').classList.toggle('hidden', !needsFile);
     $('mPrompt').textContent = prompt || '';
     var count = function () {
       var n = $('mDetails').value.trim().length;
       $('mCount').textContent = n + ' / ' + minLen + ' characters minimum';
-      $('mOk').disabled = !!prompt && n < minLen;
+      var fileOk = !needsFile || ($('mFile').files.length > 0 && $('mFile').files[0].size <= 10 * 1024 * 1024);
+      $('mOk').disabled = (!!prompt && n < minLen) || !fileOk;
     };
-    $('mDetails').oninput = count; count();
-    $('mOk').disabled = !!prompt && minLen > 0;
+    $('mDetails').oninput = count;
+    $('mFile').onchange = count;
+    count();
     $('mOk').textContent = 'Confirm';
     $('modal').classList.remove('hidden');
     if (prompt) $('mDetails').focus();
@@ -231,7 +240,15 @@
   $('mOk').onclick = function () {
     if (!pendingSubmit) return;
     $('mOk').disabled = true; $('mOk').textContent = 'Saving…';
-    pendingSubmit($('mDetails').value.trim());
+    var details = $('mDetails').value.trim();
+    var f = $('mFile').files && $('mFile').files[0];
+    if ($('mFileWrap').classList.contains('hidden') || !f) return pendingSubmit(details, null);
+    var reader = new FileReader();
+    reader.onload = function () {
+      pendingSubmit(details, { name: f.name, type: f.type, data: String(reader.result).split(',')[1] });
+    };
+    reader.onerror = function () { closeModal(); toast('Could not read ' + f.name); };
+    reader.readAsDataURL(f);
   };
 
   function openAction(x) {
@@ -240,13 +257,14 @@
       esc(g.employee) + '</b> (' + esc(g.ref) + ')?</p>' +
       (a.key === 'CLEARED' || a.key === 'CERTIFY' || a.key === 'NO_PENDING_CASE'
         ? '<p class="small">This places an electronic signature notation with your name and the date on the clearance form. Only HRMDD can reopen it afterwards.</p>' : '') +
+      (a.needsFile ? '<p class="small">Please attach the employee\'s <b>turnover report</b>. It is filed with the clearance records.</p>' : '') +
       (a.needsDetails ? '<p class="small">Be specific: name the item or accountability (e.g., property number, amount, document) and the action the employee must take (MC-2026-014 §III.B.4). The employee receives this by email and can reply to you directly.</p>' : '');
-    openModal(a.full, html, a.needsDetails ? a.prompt : '', a.needsDetails ? MIN : 0, function (details) {
+    openModal(a.full, html, a.needsDetails ? a.prompt : '', a.needsDetails ? MIN : 0, function (details, file) {
       google.script.run
         .withSuccessHandler(function (res) { closeModal(); toast(res.message, true); renderPending(res.data); renderActed(res.data); adminCache = null; })
         .withFailureHandler(function (e) { closeModal(); toast(e.message || String(e)); loadPortal(); })
-        .portalAct(g.ref, r.rowId, a.key, details);
-    });
+        .portalAct(g.ref, r.rowId, a.key, details, file);
+    }, a.needsFile);
   }
 
   /* ---------------- admin dashboard */
@@ -255,7 +273,7 @@
     if (c.status === 'SIGNED') return 'All signed · PDF pending';
     if (c.status === 'CANCELLED') return 'Cancelled';
     if (c.status === 'REVOKED') return 'Revoked';
-    return 'Part ' + c.stage;
+    return String(c.stage).indexOf('+') >= 0 ? 'Parts ' + c.stage.replace('+', ' & ') : 'Part ' + c.stage;
   }
 
   function renderAdmin(d) {
@@ -326,7 +344,8 @@
     if (CFG.isAdmin && c.status === 'SIGNED') actions += '<button class="btn gold" data-finalize="1" data-ref="' + esc(c.ref) + '">Generate final PDF</button> ';
     if (CFG.isAdmin && CFG.demo && c.status === 'IN_PROGRESS') {
       var order = ['II', 'III', 'IV', 'V'];
-      ['III', 'IV', 'V'].filter(function (p) { return order.indexOf(p) > order.indexOf(c.stage); }).forEach(function (p) {
+      var first = String(c.stage).split('+')[0];
+      ['III', 'IV', 'V'].filter(function (p) { return order.indexOf(p) > order.indexOf(first); }).forEach(function (p) {
         actions += '<button class="btn ghost" data-ff="' + p + '" data-ref="' + esc(c.ref) + '">Demo: skip to Part ' + p + (p === 'V' ? ' (EVP)' : '') + '</button> ';
       });
     }
@@ -338,7 +357,8 @@
       '<table class="t"><tr><th>Part</th><th>Office / Signatory</th><th>Status</th><th class="hide-sm">Sent · Due</th><th>Acted</th><th></th></tr>' +
       c.rows.map(function (r) {
         return '<tr><td>' + esc(r.part) + '</td><td>' + esc(r.office) + '<div class="small">' + esc(r.officer) + ' · ' + esc(r.email) + '</div>' +
-          (r.details ? '<div class="prev">' + esc(r.details) + '</div>' : '') + '</td>' +
+          (r.details ? '<div class="prev">' + esc(r.details) + '</div>' : '') +
+          (r.attachment ? '<div class="small"><a href="' + esc(r.attachment) + '" target="_blank">Turnover report ↗</a></div>' : '') + '</td>' +
           '<td>' + chip(r.status) + '</td><td class="hide-sm small">' + esc(r.sentAt) + (r.dueAt ? ' · due ' + esc(r.dueAt) : '') + '</td>' +
           '<td class="small">' + esc(r.actedAt) + (r.actedBy ? '<br>' + esc(r.actedBy) : '') + '</td>' +
           '<td>' + (r.reopenable && CFG.isAdmin ? '<button class="btn ghost" data-reopen="1" data-ref="' + esc(c.ref) + '" data-row="' + esc(r.rowId) +

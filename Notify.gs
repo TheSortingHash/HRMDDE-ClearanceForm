@@ -234,7 +234,7 @@ function notifySigned_(req, sig, def) {
 ${detailsTable_([
   ['Reference No.', req['Ref No']], ['Office', `Part ${sig.Part} — ${sig.Office}`],
   ['Signatory', sig['Officer Name']], ['Action', def.label], ['Date', fmtDateTime_(sig['Action At'])],
-])}
+].concat(sig['Attachment URL'] ? [['Turnover report', 'Received and filed with HRMDD']] : []))}
 ${linkButton_(req['Live Form URL'], 'View My Live Clearance Form')}`;
   sendUpdate_(req, `${def.label}: ${sig.Office}`, inner);
 }
@@ -315,9 +315,9 @@ function sendFiledNotice_(req) {
 ${detailsTable_(employeeRows_(req).concat([['Date of Filing', formatLongDate_(req['Date of Filing'])]]))}
 <p><b>What happens next</b></p>
 <ol style="padding-left: 20px; line-height: 1.6;">
-  <li><b>Part II:</b> your Immediate Supervisor, then your Head of Office</li>
-  <li><b>Part III:</b> all clearing offices, at the same time</li>
-  <li><b>Part IV:</b> Certification of No Pending Administrative Case</li>
+  <li><b>Parts II and III, at the same time:</b> your Immediate Supervisor (then your Head of Office),
+  and all clearing offices</li>
+  <li><b>Part IV:</b> Certification of No Pending Administrative Case, once Parts II and III are complete</li>
   <li><b>Part V:</b> Certification by the Acting Executive Vice President</li>
 </ol>
 <p>Every signature will be posted <b>in this email thread</b>. You can also follow your clearance in

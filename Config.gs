@@ -83,13 +83,16 @@ const PART_ORDER = ['II', 'III', 'IV', 'V'];
 
 /**
  * Every signatory row on CS Form No. 7.
- *  step  = routing sequence (same step = parallel). Part II is sequential: Supervisor, then Head.
+ *  step  = display order only.
+ *  after / afterParts = what the row waits for (routing). Parts II and III start together at filing;
+ *          within Part II the Head of Office follows the Immediate Supervisor; Part IV waits for all of
+ *          Parts II and III; Part V waits for Part IV.
  *  cells = where the name, check marks and signature notation go on the 'Clearance Form' sheet.
  *  source 'request' = name/email typed by RSP at intake; 'directory' = Officers sheet.
  */
 const SIGNATORY_ROWS = [
   { rowId: 'II-SUP', part: 'II', step: 1, source: 'request', office: 'Immediate Supervisor', cells: { name: 'D22' } },
-  { rowId: 'II-HEAD', part: 'II', step: 2, source: 'request', office: 'Head of Office', cells: { name: 'J22' } },
+  { rowId: 'II-HEAD', part: 'II', step: 2, after: ['II-SUP'], source: 'request', office: 'Head of Office', cells: { name: 'J22' } },
   { rowId: 'III-1a', part: 'III', step: 3, source: 'directory', sheetRow: 27 },
   { rowId: 'III-1b', part: 'III', step: 3, source: 'directory', sheetRow: 28 },
   { rowId: 'III-1c', part: 'III', step: 3, source: 'directory', sheetRow: 29 },
@@ -99,9 +102,33 @@ const SIGNATORY_ROWS = [
   { rowId: 'III-3b', part: 'III', step: 3, source: 'directory', sheetRow: 35 },
   { rowId: 'III-3c', part: 'III', step: 3, source: 'directory', sheetRow: 36 },
   { rowId: 'III-4a', part: 'III', step: 3, source: 'directory', sheetRow: 38 },
-  { rowId: 'IV-a', part: 'IV', step: 4, source: 'directory', sheetRow: 40 },
-  { rowId: 'V-EVP', part: 'V', step: 5, source: 'directory', cells: { name: 'A50', sign: 'A49' } },
+  { rowId: 'IV-a', part: 'IV', step: 4, afterParts: ['II', 'III'], source: 'directory', sheetRow: 40 },
+  { rowId: 'V-EVP', part: 'V', step: 5, afterParts: ['IV'], source: 'directory', cells: { name: 'A50', sign: 'A49' } },
 ];
+
+/**
+ * The Immediate Supervisor and the Head of Office (Part II) must attach the employee's turnover report
+ * when they click Cleared.
+ */
+const TURNOVER_PARTS = ['II'];
+function needsTurnover_(part, action) {
+  return TURNOVER_PARTS.indexOf(part) >= 0 && action === 'CLEARED';
+}
+
+/** Row IDs a row must wait for before it is sent (see SIGNATORY_ROWS). */
+function depsOf_(rowId) {
+  const row = SIGNATORY_ROWS.find((r) => r.rowId === rowId);
+  if (!row) return [];
+  const fromParts = (row.afterParts || []).reduce((ids, part) =>
+    ids.concat(SIGNATORY_ROWS.filter((r) => r.part === part).map((r) => r.rowId)), []);
+  return (row.after || []).concat(fromParts);
+}
+
+/** Position of a row on the form (for sorting). */
+function rowOrder_(rowId) {
+  const i = SIGNATORY_ROWS.findIndex((r) => r.rowId === rowId);
+  return i < 0 ? 99 : i;
+}
 
 /** MC-2026-014 §III.B.2: 3 working days, 7 if the officer is on official business/leave/travel. */
 const DEADLINE = { NORMAL: 3, EXTENDED: 7 };
