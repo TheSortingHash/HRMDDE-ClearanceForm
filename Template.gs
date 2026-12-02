@@ -38,7 +38,7 @@ const FIELD_LABELS = {
   ECL_PURPOSE_OTHER_TEXT: '  Please specify: ',
   ECL_EFFECTIVITY: 'Date of Effectivity: ',
   ECL_OFFICE: 'Office of Assignment: ',
-  ECL_POSITION: '       Position/SG/Step: ',
+  ECL_POSITION: 'Position/SG/Step: ', // no leading spaces: the value needs the room
 };
 
 /** "III-1a" -> "III_1A" (named ranges allow letters, digits, underscores only). */
@@ -180,12 +180,13 @@ function named_(ss, name) {
 }
 
 /** Writes "Label: VALUE" with the value bold + underlined, keeping the label's look. */
-function setLabeled_(range, label, value) {
+function setLabeled_(range, label, value, valueSize) {
   const text = label + (value || '');
   const b = SpreadsheetApp.newRichTextValue().setText(text);
   if (value) {
-    b.setTextStyle(label.length, text.length,
-      SpreadsheetApp.newTextStyle().setBold(true).setUnderline(true).build());
+    const style = SpreadsheetApp.newTextStyle().setBold(true).setUnderline(true);
+    if (valueSize) style.setFontSize(valueSize);
+    b.setTextStyle(label.length, text.length, style.build());
   }
   range.setRichTextValue(b.build());
 }
@@ -213,7 +214,10 @@ function fillLiveForm_(ss, req, signatories) {
   nameCell.getSheet().setRowHeight(nameCell.getRow(), fs_(34));
   setLabeled_(named_(ss, 'ECL_EFFECTIVITY'), FIELD_LABELS.ECL_EFFECTIVITY, formatLongDate_(req.effectivity));
   setLabeled_(named_(ss, 'ECL_OFFICE'), FIELD_LABELS.ECL_OFFICE, req.office);
-  setLabeled_(named_(ss, 'ECL_POSITION'), FIELD_LABELS.ECL_POSITION, req.position);
+  // Position/SG/Step shares its row with the employee's signature box, so long values get a smaller font
+  // instead of being cut off at the box's edge.
+  setLabeled_(named_(ss, 'ECL_POSITION'), FIELD_LABELS.ECL_POSITION, req.position,
+    String(req.position).length > 40 ? fs_(String(req.position).length > 52 ? 7 : 8) : null);
 
   const purposeRange = {
     Transfer: 'ECL_PURPOSE_TRANSFER', Retirement: 'ECL_PURPOSE_RETIREMENT',
