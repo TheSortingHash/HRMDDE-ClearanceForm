@@ -25,7 +25,7 @@ function detailsTable_(rows) {
   const tr = rows.map(([k, v], i) => `
     <tr${i % 2 === 0 ? ' style="background-color: #f2f2f2;"' : ''}>
       <td style="padding: 10px; border: 1px solid #ddd; font-weight: bold; width: 40%;">${k}</td>
-      <td style="padding: 10px; border: 1px solid #ddd;">${escapeHtml_(v)}</td>
+      <td style="padding: 10px; border: 1px solid #ddd; overflow-wrap: anywhere; word-break: break-word;">${escapeHtml_(v)}</td>
     </tr>`).join('');
   return `<table style="width: 100%; border-collapse: collapse; margin: 20px 0;">${tr}</table>`;
 }

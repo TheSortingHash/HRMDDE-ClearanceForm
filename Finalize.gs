@@ -65,11 +65,16 @@ function finalizeClearance_(ref, actor) {
     throw err;
   }
 
-  // 4. Record and notify.
+  // 4. Record (ledger: the PDF's SHA-256) and notify.
   const now = new Date();
+  const pdfHash = sha256Hex_(pdf.getBytes());
+  recordLedger_({
+    type: 'ISSUED', req, action: 'ISSUE_PDF', result: 'COMPLETED', executedBy: actor || 'system',
+    signer: 'DAP E-Clearance System', at: now, attachmentHash: pdfHash,
+  });
   updateRow_('Requests', req._row, {
     Status: 'COMPLETED', Stage: 'COMPLETED', 'PDF URL': pdfFile.getUrl(), 'PDF ID': pdfFile.getId(),
-    'Verify Code': code, 'Finalized At': now,
+    'Verify Code': code, 'Finalized At': now, 'PDF SHA-256': pdfHash,
   });
   Object.assign(req, { Status: 'COMPLETED', 'PDF URL': pdfFile.getUrl(), 'PDF ID': pdfFile.getId(), 'Verify Code': code });
   audit_(ref, actor || 'system', 'FINALIZED', { pdf: pdfFile.getUrl(), qr: verifyBase ? 'verification page' : 'PDF link' });
@@ -121,7 +126,9 @@ function revokeClearance_(admin, ref, reason) {
     if (why.length < 10) throw new Error('Please state the reason for revoking (at least 10 characters).');
     const req = getRequest_(ref);
     if (req.Status !== 'COMPLETED') throw new Error('Only completed clearances can be revoked.');
-    updateRow_('Requests', req._row, { Status: 'REVOKED', 'Revoked At': new Date(), 'Revoke Reason': why });
+    const now = new Date();
+    recordLedger_({ type: 'REVOKED', req, action: 'REVOKE', result: 'REVOKED', executedBy: admin, signer: 'HRMDD', at: now, details: why });
+    updateRow_('Requests', req._row, { Status: 'REVOKED', 'Revoked At': now, 'Revoke Reason': why });
     audit_(ref, admin, 'REVOKED', why);
     return `${ref} marked as revoked. Its verification page now shows REVOKED.`;
   });

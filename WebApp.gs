@@ -11,10 +11,15 @@
  * Access rules: Access.gs.
  *   ?v=<ref>&k=<code>       Public QR verification page (Verify.gs). Serve it from a second
  *                           deployment with access "Anyone"; set Settings → VERIFY_URL.
+ *   ?s=<seq>&k=<code>       Public page for one signature (Ledger.gs).
+ *   ?ledger=<seq>&fp=<hex>  Public ledger fingerprint check (Ledger.gs).
  */
 function doGet(e) {
   const p = (e && e.parameter) || {};
-  if (p.v || p.verify) return verifyPage_(p); // public: works on the "Anyone" deployment
+  // Public pages: work on the "Anyone" deployment.
+  if (p.v || p.verify) return verifyPage_(p);
+  if (p.s) return signaturePage_(p); // one signature (QR beside each signature on the form)
+  if (p.ledger) return ledgerCheckPage_(p); // fingerprint check (link in the custodian's email)
   const user = currentUser_();
   if (!user) {
     return messagePage_('DAP E-Clearance System', `<p>Please open this page while signed in to your DAP

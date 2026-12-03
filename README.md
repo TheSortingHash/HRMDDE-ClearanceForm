@@ -156,6 +156,67 @@ verification page shows REVOKED.
 **Testing:** file a clearance, run `testFastForwardToEVP` (clears Parts II–IV as TEST), then certify as the EVP
 (anchetam@) in the portal.
 
+## Verifiable signatures and the signature ledger
+
+Every signature and decision is sealed in an append-only **signature ledger** (DB sheet **Ledger**, `Ledger.gs`).
+This covers Cleared, Not Cleared, the Legal and EVP choices, deemed clearance, demo fast-forward, HRMDD reopen,
+final PDF issue and revoke.
+
+Each record holds:
+- the office and Part;
+- the officer of record;
+- the DAP account that actually clicked (from Google sign-in);
+- the time, to the second;
+- SHA-256 fingerprints of the details and of the turnover report or final PDF.
+
+Each record is then sealed three ways:
+
+1. **Hash chain:** the record's SHA-256 includes the previous record's hash. Changing any old record breaks every
+   link after it.
+2. **Signature code** (e.g. `KS47-2L3D-ZTZY`): derived from the hash with a secret. It is printed under the
+   signature on the form and carried in the QR.
+3. **RSA-2048 digital signature** with DAP's signing key (`Crypto.gs`). The key is generated inside Apps Script
+   by `setupSystem` / `setupSigningKey`.
+   - The private key stays in Script Properties.
+   - The public key is in the **SigningKeys** sheet and on every verification page.
+   - The page re-checks the signature **in the visitor's own browser**, so it doesn't rely on DAP's server.
+
+**On the form:** each signature has a small QR in the Signature column. For Part II it sits beside the signature
+line; for Part V, beside the EVP's certification. The note under the officer's name reads
+*Electronically signed · date · Sig. CODE*. Scanning the QR opens `VERIFY_URL?s=<no.>.<code>`, which shows:
+- the office signed for and the action;
+- the officer of record;
+- who executed it, with a **masked email** (e.g. `ma*******r@dap.edu.ph`);
+- date and time;
+- the clearance;
+- the signature code;
+- the chain status;
+- the key check;
+- whether the record is in a fingerprint email yet.
+
+A reopened or replaced signature shows **SUPERSEDED**, and a record that no longer matches its seals shows
+**ALTERED**. The final clearance's verification page also lists every signature (each code links to its own
+page) and the PDF's SHA-256.
+
+**Nightly ledger fingerprint:** at 11 PM, `sendLedgerFingerprint` emails the hash of the latest record to
+**Settings → LEDGER_CUSTODIAN** (default `ad-gse2@dap.edu.ph`), but only on days with new records.
+- The whole chain is checked first, and the email warns if anything fails.
+- The email's **Check this fingerprint** button (`VERIFY_URL?ledger=N&fp=…`) recomputes the ledger now and shows
+  MATCHES or DOES NOT MATCH.
+- Because that email sits outside HRMDD's control, even someone with full access to the system could not
+  rewrite past signatures without the mismatch showing.
+- Sent fingerprints are listed in **LedgerAnchors**.
+
+**Editor functions:**
+- `verifyLedger`: checks every record, link, code and RSA signature.
+- `sendLedgerFingerprint`: sends now, if there are new records.
+- `setupSigningKey`: prints the Key ID and public key.
+- `rotateSigningKey`: new key; old signatures stay verifiable under their Key ID.
+
+Signature QRs are about 1.1 cm when printed (41 × 41 modules, about 0.27 mm each). In tests they decoded under
+blur and noise with zxing-cpp. They need a reasonably sharp print: hold the phone about 8–10 cm away. The QR link
+uses the short `script.google.com/macros/s/…` form of VERIFY_URL to keep the code small.
+
 ## Template rework (rebuildTemplate)
 
 The cleanup also:
@@ -205,7 +266,8 @@ stay in the DB and on the dashboard. Revoke or ignore them as needed.
 | 1 | Master DB, template cleanup, branded intake web app, live form copy and sharing | Done |
 | 2 | Officer Portal and All-Clearances dashboard, routing II → III → IV → V, notations, employee updates, accountability and hold threads, OB extension, admin reopen | Done |
 | 3 | Daily checks: reminders, deemed clearance (Parts II–III), 30-day reminder | Done (`release-02`) |
-| 4 | Final PDF with QR, verification page, revoke | **Ready to test** (`release-04`) |
+| 4 | Final PDF with QR, verification page, revoke | Done (`release-04`) |
+| 5 | Signature ledger: per-signature QR and verification page, RSA signing key, hash chain, nightly fingerprint email | **Ready to test** (`release-12`) |
 
 ## Setup (fresh Apps Script project)
 
@@ -221,8 +283,8 @@ Signed in as **comben@dap.edu.ph**:
 3. In the GitHub Assistant bar, pick repository **TheSortingHash/HRMDDE-ClearanceForm**, branch
    the newest **release-NN** branch, then **Pull** (the GitHub Assistant fails when re-pulling a branch it has
    already pulled, so each update is published as a new release branch). You should get these `.gs` files:
-   `Access, Clearance, Config, Db, Demo, Directory, EmailTemplate, Finalize, Notify, PortalApi, QrCode, Scheduler,
-   Setup, Template, TestTools, Verify, WebApp, Workflow, WorkingDays`, plus `Intake` and `Portal` (.html) and `appsscript.json`. If the editor still shows the default `Code.gs`, delete it.
+   `Access, Clearance, Config, Crypto, Db, Demo, Directory, EmailTemplate, Finalize, Ledger, Notify, PortalApi, QrCode,
+   Scheduler, Setup, Template, TestTools, Verify, WebApp, Workflow, WorkingDays`, plus `Intake` and `Portal` (.html) and `appsscript.json`. If the editor still shows the default `Code.gs`, delete it.
 4. Project Settings: tick **Show "appsscript.json"**, and check the time zone is *(GMT+08:00) Manila*.
    Under **Services** you should see **Drive API** and **Gmail API**, which are turned on by `appsscript.json`.
 5. comben@ must be able to open the original CS Form No. 7 sheet (`18c6WDzKDde3Ja8WZ0KfpvgcF1skEQ_eaEcWg1dc6SBs`).
@@ -242,7 +304,8 @@ Signed in as **comben@dap.edu.ph**:
    (If DAP's admin settings don't offer *Anyone*, leave VERIFY_URL blank and the QR links straight to the PDF.)
    Visitors to this URL who aren't signed in with a DAP account can only see the verification page.
 10. Fill in **Holidays** for correct due dates.
-11. Check **Triggers** (clock icon) shows `runDailyChecks`, daily at 7–8 AM.
+11. Check **Triggers** (clock icon) shows `runDailyChecks` (daily at 7–8 AM) and `sendLedgerFingerprint` (daily at 11 PM–midnight).
+    The setup log also prints the **signing key ID**: record it in the system's documentation.
 
 Updating an existing project: pull the new release branch, then run `setupSystem` once. It adds any new
 DB columns and settings and re-installs the trigger, without touching your data.

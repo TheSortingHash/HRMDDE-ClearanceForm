@@ -9,10 +9,10 @@ const DB_SCHEMA = {
     'Other Purpose', 'Supervisor Name', 'Supervisor Email', 'Head Name', 'Head Email',
     'Live Form ID', 'Live Form URL', 'PDF URL', 'Completed At', 'Notes',
     'Update Thread ID', 'Update Message ID', 'Final Reminder At', 'PDF ID', 'Verify Code', 'Finalized At',
-    'Revoked At', 'Revoke Reason', 'Documents Folder URL', 'Notice of Separation URL', 'CS Form 10 URL'],
+    'Revoked At', 'Revoke Reason', 'Documents Folder URL', 'Notice of Separation URL', 'CS Form 10 URL', 'PDF SHA-256'],
   Signatories: ['Ref No', 'Row ID', 'Part', 'Step', 'Office', 'Officer Name', 'Officer Email',
     'Alternate Name', 'Alternate Email', 'Status', 'Sent At', 'Due At', 'Extended', 'Action',
-    'Action At', 'Acted By', 'Details', 'Notation', 'Last Reminder At', 'Attachment URL'],
+    'Action At', 'Acted By', 'Details', 'Notation', 'Last Reminder At', 'Attachment URL', 'Signature Seq', 'Signature Code'],
   Officers: ['Row ID', 'Part', 'Group', 'Office / Unit', 'Officer Name', 'Officer Title', 'Officer Email',
     'Alternate Name', 'Alternate Email', 'Active'],
   // Employee directory for intake autofill (same layout as the E-Payment Hub Payee_Database).
@@ -21,7 +21,19 @@ const DB_SCHEMA = {
   Demo: ['Row ID', 'Part', 'Office / Unit', 'Officer Name (shown on form)', 'Demo Email', 'Demo Alternate Email', 'Participant / Notes'],
   Holidays: ['Date', 'Name', 'Type'],
   AuditLog: ['Timestamp', 'Ref No', 'Actor', 'Event', 'Details'],
+  // Signature ledger (Ledger.gs). Stored as plain text so values are read back exactly as they were sealed.
+  Ledger: ['Seq', 'Type', 'Ref No', 'Row ID', 'Part', 'Office', 'Employee', 'Officer of Record', 'Officer Email',
+    'Executed By', 'Signer', 'Action', 'Result', 'Signed At', 'Signed At (ms)', 'Details SHA-256', 'Attachment SHA-256',
+    'Supersedes', 'Key ID', 'Prev Hash', 'Hash', 'Code', 'Signature'],
+  LedgerAnchors: ['Sent At', 'Up to Seq', 'Fingerprint', 'Recipient', 'Chain Check'],
+  SigningKeys: ['Key ID', 'Public Key (PEM)', 'Created At', 'Retired At'],
 };
+
+/** Tables whose cells are plain text. */
+const TEXT_TABLES = ['Ledger', 'SigningKeys'];
+
+/** Bump when DB_SCHEMA or seeded Settings change: the DB is upgraded automatically on next use. */
+const SCHEMA_VERSION = '2026-12-ledger';
 
 /** Signatory statuses. WAITING = an earlier step is not done yet; SENT = emailed, awaiting action. */
 const SIG_STATUS = {
@@ -40,7 +52,15 @@ function setProp_(key, value) {
 function db_() {
   const id = prop_('DB_ID');
   if (!id) throw new Error('System not set up yet. Run setupSystem() first.');
-  return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.openById(id);
+  if (!db_.checked) {
+    db_.checked = true; // once per execution
+    if (prop_('SCHEMA_VERSION') !== SCHEMA_VERSION) {
+      ensureTables_(ss);
+      setProp_('SCHEMA_VERSION', SCHEMA_VERSION);
+    }
+  }
+  return ss;
 }
 
 function table_(name) {
@@ -67,7 +87,11 @@ function appendObjects_(name, objects) {
   const sh = table_(name);
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   const rows = objects.map((o) => headers.map((h) => (o[h] === undefined ? '' : o[h])));
-  sh.getRange(sh.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
+  const start = sh.getLastRow() + 1;
+  if (sh.getMaxRows && start + rows.length - 1 > sh.getMaxRows()) {
+    sh.insertRowsAfter(sh.getMaxRows(), start + rows.length - 1 - sh.getMaxRows() + 100); // keeps formats
+  }
+  sh.getRange(start, 1, rows.length, headers.length).setValues(rows);
 }
 
 /** Writes selected fields of one record (row number from readObjects_ `_row`). */

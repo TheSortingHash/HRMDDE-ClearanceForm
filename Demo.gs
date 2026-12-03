@@ -53,9 +53,13 @@ function fastForward_(ref, targetPart, actor) {
     const rows = sigs.filter((s) => before.indexOf(s.Part) >= 0 && !isDone_(s));
     if (!rows.length) throw new Error(`${ref} is already at Part ${targetPart} or later.`);
     rows.forEach((s) => {
+      const rec = recordSignature_(req, s, {
+        type: 'DEMO', action: 'CLEARED', result: SIG_STATUS.CLEARED, executedBy: actor, signer: s['Officer Name'], at: now,
+      });
       const changes = {
         Status: SIG_STATUS.CLEARED, Action: 'CLEARED', 'Action At': now, 'Acted By': `DEMO (${actor})`,
-        Details: '', Notation: `Electronically signed by ${s['Officer Name']} · ${fmtDateTime_(now)} (DEMO)`,
+        Details: '', Notation: `Electronically signed by ${s['Officer Name']} · ${fmtDateTime_(now)} (DEMO) · Sig. ${rec.Code}`,
+        'Signature Seq': rec.Seq, 'Signature Code': rec.Code,
       };
       updateRow_('Signatories', s._row, changes);
       Object.assign(s, changes);

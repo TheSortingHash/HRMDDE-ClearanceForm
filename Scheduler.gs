@@ -54,9 +54,14 @@ function applyDeemedClearance_(req, sigs, now) {
 
   const ss = SpreadsheetApp.openById(req['Live Form ID']);
   overdue.forEach((s) => {
+    const rec = recordSignature_(req, s, {
+      type: 'DEEMED', action: 'DEEMED', result: SIG_STATUS.DEEMED_CLEARED, executedBy: 'system',
+      signer: 'System (deadline lapsed)', at: now,
+    });
     const changes = {
       Status: SIG_STATUS.DEEMED_CLEARED, Action: 'DEEMED', 'Action At': now, 'Acted By': 'system',
-      Notation: `Deemed cleared (MC-2026-014 §III.E) · ${fmtDateTime_(now)}`,
+      Notation: `Deemed cleared (MC-2026-014 §III.E) · ${fmtDateTime_(now)} · Sig. ${rec.Code}`,
+      'Signature Seq': rec.Seq, 'Signature Code': rec.Code,
     };
     updateRow_('Signatories', s._row, changes);
     Object.assign(s, changes);
@@ -133,11 +138,13 @@ function sendFinalReminder_(req, sigs, now) {
   return 1;
 }
 
-/** Installs (or re-installs) the daily 7 AM trigger. */
+/** Installs (or re-installs) the daily triggers: checks at 7 AM, ledger fingerprint at 11 PM. */
 function installTriggers() {
+  const handlers = ['runDailyChecks', 'sendLedgerFingerprint'];
   ScriptApp.getProjectTriggers()
-    .filter((t) => t.getHandlerFunction() === 'runDailyChecks')
+    .filter((t) => handlers.indexOf(t.getHandlerFunction()) >= 0)
     .forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('runDailyChecks').timeBased().everyDays(1).atHour(7).inTimezone(TZ).create();
-  console.log('Daily checks scheduled for 7 AM (Asia/Manila).');
+  ScriptApp.newTrigger('sendLedgerFingerprint').timeBased().everyDays(1).atHour(23).inTimezone(TZ).create();
+  console.log('Daily checks scheduled for 7 AM; ledger fingerprint email for 11 PM (Asia/Manila).');
 }

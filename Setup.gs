@@ -13,6 +13,8 @@ function setupSystem() {
   setupDb_(root);
   if (!prop_('TEMPLATE_ID')) buildTemplate_();
   installTriggers();
+  const key = ensureSigningKey_();
+  console.log(key ? `Signing key:  ${key.id}` : 'Signing key:  NOT CREATED (see the log); signatures are hashed and chained but not RSA-signed.');
 
   console.log('Root folder:  ' + root.getUrl());
   console.log('Database:     ' + db_().getUrl());
@@ -32,6 +34,9 @@ function checkConfig() {
     'Create the "Anyone" Verify deployment and paste its /exec URL.');
   if (ver && !/\/exec$/.test(ver)) problems.push(`Settings → VERIFY_URL should end in /exec (now: ${ver}).`);
   if (ver && ver === app) problems.push('VERIFY_URL is the same as WEBAPP_URL. Use the separate "Anyone" deployment for verification.');
+  if (!ver) problems.push('Without VERIFY_URL, signatures get no QR code on the form (their codes are still printed).');
+  if (!String(setting_('LEDGER_CUSTODIAN') || '').trim()) problems.push('Settings → LEDGER_CUSTODIAN is blank, so no nightly ledger fingerprint email is sent.');
+  if (!prop_('SIGNING_KEY_ID')) problems.push('No signing key yet. Run setupSigningKey (or setupSystem).');
   if (demoEnabled_()) {
     const o = demoOverrides_();
     const rows = SIGNATORY_ROWS.filter((r) => r.source === 'directory');
@@ -79,11 +84,26 @@ function setupDb_(root) {
     setProp_('DB_ID', ss.getId());
   }
 
+  ensureTables_(ss);
+  setProp_('SCHEMA_VERSION', SCHEMA_VERSION);
+  const blank = ss.getSheetByName('Sheet1');
+  if (blank && ss.getSheets().length > 1) ss.deleteSheet(blank);
+}
+
+/** Creates missing tables, adds missing columns and Settings keys. Safe to run any time. */
+function ensureTables_(ss) {
   Object.keys(DB_SCHEMA).forEach((name) => {
     let sh = ss.getSheetByName(name);
     if (!sh) {
-      sh = ss.insertSheet(name);
+      try {
+        sh = ss.insertSheet(name);
+      } catch (err) {
+        sh = ss.getSheetByName(name); // created by a parallel execution
+        if (!sh) throw err;
+        return;
+      }
       const headers = DB_SCHEMA[name];
+      if (TEXT_TABLES.indexOf(name) >= 0) sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat('@');
       sh.getRange(1, 1, 1, headers.length).setValues([headers])
         .setFontWeight('bold').setBackground(ECL.BRAND.NAVY).setFontColor('#ffffff');
       sh.setFrozenRows(1);
@@ -93,8 +113,6 @@ function setupDb_(root) {
     }
   });
   ensureSettings_(ss.getSheetByName('Settings'));
-  const blank = ss.getSheetByName('Sheet1');
-  if (blank && ss.getSheets().length > 1) ss.deleteSheet(blank);
 }
 
 /** Adds columns introduced by later phases to an existing table (appended at the end). */
@@ -152,6 +170,7 @@ const SEED_DATA_ = {
     ['PDF_PAPER_SIZE', 'oficio', 'Paper size of the final PDF: oficio (8.5" x 13", default), legal or A4.'],
     ['EMPLOYEE_SOURCE_ID', '', 'Spreadsheet ID of the E-Payment Hub (source of the employee directory for importEmployees).'],
     ['EMPLOYEE_SOURCE_SHEET', 'Payee_Database', 'Tab in the source spreadsheet with Payee Name, Email Address, HRIS Number.'],
+    ['LEDGER_CUSTODIAN', 'ad-gse2@dap.edu.ph', 'Receives the nightly signature-ledger fingerprint email (keep it outside HRMDD). Comma-separate several.'],
   ],
   Officers: [
     ['III-1a', 'III', '1. Administrative Services', 'Supply and Property Procurement and Management Services (Logistics Division)', 'JOMAR A. PASTRANA', '', 'anchetam@dap.edu.ph', '', '', true],

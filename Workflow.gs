@@ -183,21 +183,29 @@ function applyAction_(user, ref, rowId, action, details, file) {
 
     // Part II (Supervisor / Head of Office): the turnover report is required to clear.
     let attachmentUrl = '';
+    let attachmentHash = '';
     if (needsTurnover_(sig.Part, action)) {
       const errs = [];
       const upload = uploadOrNull_(file, 'Turnover report', errs);
       if (errs.length) throw new Error(errs.join(' '));
       if (!upload) throw new Error('Please attach the employee\'s turnover report before clearing.');
       attachmentUrl = saveTurnoverReport_(req, sig, upload);
+      attachmentHash = sha256Hex_(Utilities.base64Decode(upload.data));
     }
 
     const now = new Date();
     const isAlt = String(sig['Officer Email']).toLowerCase() !== user;
     const signer = isAlt ? `${sig['Alternate Name'] || user} (alternate)` : sig['Officer Name'];
+    // Sealed ledger record (hash chain + DAP signing key); its code goes on the form and in the QR.
+    const rec = recordSignature_(req, sig, {
+      type: 'SIGNATURE', action, result: def.result, executedBy: user, signer, at: now,
+      details: def.needsDetails ? text : '', attachmentHash,
+    });
     const changes = {
       Status: def.result, Action: action, 'Action At': now, 'Acted By': user,
       Details: def.needsDetails ? text : '',
-      Notation: def.result === SIG_STATUS.CLEARED ? `Electronically signed by ${signer} · ${fmtDateTime_(now)}` : '',
+      Notation: def.result === SIG_STATUS.CLEARED ? `Electronically signed by ${signer} · ${fmtDateTime_(now)} · Sig. ${rec.Code}` : '',
+      'Signature Seq': rec.Seq, 'Signature Code': rec.Code,
     };
     if (attachmentUrl) changes['Attachment URL'] = attachmentUrl;
     updateRow_('Signatories', sig._row, changes);
@@ -231,9 +239,13 @@ function adminReopen_(admin, ref, rowId, reason) {
 
     const now = new Date();
     const due = addWorkingDays_(now, DEADLINE.NORMAL);
+    recordSignature_(req, sig, {
+      type: 'REOPENED', action: 'REOPEN', result: 'REOPENED', executedBy: admin, signer: 'HRMDD', at: now,
+      details: why, supersedes: sig['Signature Seq'] || '',
+    });
     const changes = {
       Status: SIG_STATUS.SENT, Action: '', 'Action At': '', 'Acted By': '', Details: '', Notation: '',
-      'Sent At': now, 'Due At': due, Extended: false,
+      'Sent At': now, 'Due At': due, Extended: false, 'Signature Seq': '', 'Signature Code': '',
     };
     updateRow_('Signatories', sig._row, changes);
     Object.assign(sig, changes);
@@ -259,7 +271,11 @@ function adminReopen_(admin, ref, rowId, reason) {
 
 /* ------------------------------------------------------------------ live form rendering */
 
-/** Writes one signatory's current state (ticks, notation) onto the live form. */
+/** Signature QR size and the height of a signed row, in unscaled template pixels (× FORM_SCALE on the sheet). */
+const SIG_QR_PX = 72;
+const SIG_ROW_PX = 78;
+
+/** Writes one signatory's current state (ticks, notation, signature QR) onto the live form. */
 function renderSignatory_(ss, sig, allSigs) {
   const key = sigKey_(sig['Row ID']);
   const cleared = isDone_(sig);
@@ -267,10 +283,11 @@ function renderSignatory_(ss, sig, allSigs) {
 
   if (sig.Part === 'II') {
     const cell = named_(ss, `ECL_SIG_${key}_NAME`);
-    setNameWithNotation_(cell, sig['Officer Name'], sig.Notation);
-    cell.getSheet().setRowHeight(cell.getRow(), fs_(sig.Notation ? 34 : 18));
+    setNameWithNotation_(cell, sig['Officer Name'], formNotation_(sig));
     const part2 = allSigs.filter((s) => s.Part === 'II');
+    if (part2.some((s) => s.Notation)) cell.getSheet().setRowHeight(cell.getRow(), fs_(SIG_ROW_PX));
     setPartIIStatement_(ss, part2.every(isDone_), part2.some((s) => s.Status === SIG_STATUS.NOT_CLEARED));
+    placeSignatureQr_(ss, sig);
     return;
   }
 
@@ -281,6 +298,7 @@ function renderSignatory_(ss, sig, allSigs) {
     const sheet = cell.getSheet();
     sheet.showRows(cell.getRow());
     sheet.setRowHeight(cell.getRow(), fs_(20));
+    placeSignatureQr_(ss, sig);
     return;
   }
 
@@ -293,17 +311,72 @@ function renderSignatory_(ss, sig, allSigs) {
     setBox_(named_(ss, 'ECL_IV_PENDING_CASE'), notCleared && sig.Action === 'PENDING_ADMIN_CASE');
     setBox_(named_(ss, 'ECL_IV_INVESTIGATION'), notCleared && sig.Action === 'ONGOING_INVESTIGATION');
   }
-  const sign = named_(ss, `ECL_SIG_${key}_SIGN`);
-  sign.setValue(sig.Notation || '').setFontFamily('Arial').setFontSize(fs_(7)).setFontStyle('italic')
-    .setFontColor(ECL.BRAND.NAVY).setWrap(true).setVerticalAlignment('middle');
-  if (sig.Notation) sign.getSheet().setRowHeight(sign.getRow(), fs_(40));
+  // Parts III–IV: the e-signature note goes under the officer's name; the Signature column holds the QR.
+  const name = named_(ss, `ECL_SIG_${key}_NAME`);
+  const note = formNotation_(sig).replace(`Electronically signed by ${sig['Officer Name']} ·`, 'Electronically signed ·');
+  setNameWithNotation_(name, sig['Officer Name'], note, false);
+  name.setHorizontalAlignment('center').setVerticalAlignment('middle');
+  named_(ss, `ECL_SIG_${key}_SIGN`).setValue('');
+  if (sig.Notation) name.getSheet().setRowHeight(name.getRow(), fs_(SIG_ROW_PX)); // room for the QR
+  placeSignatureQr_(ss, sig);
 }
 
-/** Part II name cell: bold name, plus a small italic notation line once signed. */
-function setNameWithNotation_(cell, name, notation) {
+/** Notation as printed on the form: the signature code on its own line, so it never wraps mid-code. */
+function formNotation_(sig) {
+  return String(sig.Notation || '').replace(' · Sig. ', '\nSig. ');
+}
+
+/**
+ * Small QR beside a signature, linking to that signature's verification page (?s=&k=).
+ * Removed again when the row is reopened. Needs Settings → VERIFY_URL.
+ *   Part II:  in the blank space left of the signature line (Supervisor: columns A–C; Head: column I).
+ *   Part III–IV: centred in the Signature column (N:O).
+ *   Part V:  right of the EVP's notation and name (column N, rows 49–50).
+ */
+function placeSignatureQr_(ss, sig) {
+  const sheet = ss.getSheetByName(FORM_SHEET);
+  const title = 'ECL_SIGQR_' + sigKey_(sig['Row ID']);
+  sheet.getImages().forEach((img) => { if (img.getAltTextTitle() === title) img.remove(); });
+  const url = sig.Notation ? signatureQrUrl_(sig['Signature Seq'], sig['Signature Code']) : '';
+  if (!url) return;
+
+  const size = fs_(SIG_QR_PX);
+  const key = sigKey_(sig['Row ID']);
+  const widthOf = (col, n) => { let w = 0; for (let c = col; c < col + n; c++) w += sheet.getColumnWidth(c); return w; };
+  let col;
+  let row;
+  let boxW;
+  let boxH;
+  if (sig.Part === 'II') {
+    const cell = ss.getRangeByName(`ECL_SIG_${key}_NAME`);
+    row = cell.getRow();
+    if (sig['Row ID'] === 'II-SUP') { col = 1; boxW = widthOf(1, cell.getColumn() - 1); } // columns before the line
+    else { col = cell.getColumn() - 1; boxW = widthOf(col, 1); }
+    boxH = sheet.getRowHeight(row);
+  } else if (sig.Part === 'V') {
+    const sign = ss.getRangeByName('ECL_SIG_V_EVP_SIGN');
+    row = sign.getRow();
+    col = 14; // N
+    boxW = widthOf(14, 2);
+    boxH = sheet.getRowHeight(row) + sheet.getRowHeight(row + 1);
+  } else {
+    const sign = ss.getRangeByName(`ECL_SIG_${key}_SIGN`);
+    row = sign.getRow();
+    col = sign.getColumn();
+    boxW = widthOf(col, sign.getNumColumns());
+    boxH = sheet.getRowHeight(row);
+  }
+  const x = Math.max(0, Math.round((boxW - size) / 2));
+  const y = Math.max(0, Math.round((boxH - size) / 2));
+  sheet.insertImage(qrPngBlob_(url, 6, 2), col, row, x, y).setWidth(size).setHeight(size)
+    .setAltTextTitle(title).setAltTextDescription(`Scan to verify signature ${sig['Signature Code']}`);
+}
+
+/** Name cell: name (bold unless boldName is false), plus a small italic notation line once signed. */
+function setNameWithNotation_(cell, name, notation, boldName) {
   const text = notation ? `${name}\n${notation}` : String(name);
   const b = SpreadsheetApp.newRichTextValue().setText(text)
-    .setTextStyle(0, String(name).length, SpreadsheetApp.newTextStyle().setBold(true).build());
+    .setTextStyle(0, String(name).length, SpreadsheetApp.newTextStyle().setBold(boldName !== false).build());
   if (notation) {
     b.setTextStyle(String(name).length + 1, text.length, SpreadsheetApp.newTextStyle()
       .setBold(false).setItalic(true).setFontSize(fs_(7)).setForegroundColor(ECL.BRAND.NAVY).build());

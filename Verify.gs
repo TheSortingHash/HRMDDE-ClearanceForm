@@ -4,8 +4,6 @@
  * Settings → VERIFY_URL. Shows minimal details only. The code (an HMAC of the reference number)
  * prevents looking up other clearances by guessing reference numbers.
  */
-const CODE_ALPHABET_ = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
 function verifySecret_() {
   let s = prop_('VERIFY_SECRET');
   if (!s) {
@@ -17,19 +15,19 @@ function verifySecret_() {
 
 /** 8-character code derived from the reference number (40 bits; not guessable). */
 function verifyCode_(ref) {
-  const sig = Utilities.computeHmacSha256Signature(String(ref), verifySecret_());
-  let bits = 0;
-  let value = 0;
-  let out = '';
-  for (let i = 0; i < sig.length && out.length < 8; i++) {
-    value = ((value << 8) | (sig[i] & 0xff)) & 0xffff;
-    bits += 8;
-    while (bits >= 5 && out.length < 8) {
-      out += CODE_ALPHABET_[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  return out;
+  return base32_(Utilities.computeHmacSha256Signature(String(ref), verifySecret_()), 8);
+}
+
+/** Signatures on a clearance (latest ledger record per row), for the verification page. */
+function clearanceSignatures_(ref) {
+  let records = [];
+  try { records = readLedger_().filter((r) => r['Ref No'] === ref); } catch (err) { return []; }
+  const latest = {};
+  records.forEach((r) => {
+    if (r['Row ID'] && (LEDGER_SIGNED_TYPES.indexOf(r.Type) >= 0 || r.Type === 'REOPENED')) latest[r['Row ID']] = r;
+  });
+  return Object.keys(latest).map((k) => latest[k]).filter((r) => r.Type !== 'REOPENED')
+    .sort((a, b) => rowOrder_(a['Row ID']) - rowOrder_(b['Row ID']));
 }
 
 function verifyPage_(p) {
@@ -66,9 +64,11 @@ ${detailsTable_([
   ['Date of Effectivity', formatLongDate_(req['Date of Effectivity'])],
   ['Clearance completed', formatLongDate_(req['Finalized At'] || req['Completed At'])],
   ['Issued by', 'Development Academy of the Philippines — HRMDD'],
-].concat(revoked ? [['Revoked on', formatLongDate_(req['Revoked At'])]] : []))}
+].concat(req['PDF SHA-256'] ? [['PDF fingerprint (SHA-256)', req['PDF SHA-256']]] : [])
+  .concat(revoked ? [['Revoked on', formatLongDate_(req['Revoked At'])]] : []))}
 ${revoked ? '<p style="color:#B3261E;">This clearance has been revoked by the HRMDD and is no longer valid. Please contact clearance@dap.edu.ph.</p>'
     : linkButton_(req['PDF URL'], 'View Clearance PDF')}
+${signatureListHtml_(req)}
 <p style="font-size:12px; color:#777; text-align:center;">Issued through the DAP E-Clearance System under
 MC-2026-014, <i>Electronic Clearance Processing</i>.</p>`;
   }
@@ -76,4 +76,21 @@ MC-2026-014, <i>Electronic Clearance Processing</i>.</p>`;
     'DAP E-Clearance System · Verification'))
     .setTitle('DAP E-Clearance Verification')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/** Table of the clearance's signatures, each linking to its own verification page. */
+function signatureListHtml_(req) {
+  const sigs = clearanceSignatures_(req['Ref No']);
+  if (!sigs.length) return '';
+  const rows = sigs.map((r, i) => {
+    const url = signatureQrUrl_(r.Seq, r.Code);
+    const who = r.Type === 'DEEMED' ? 'Deemed cleared (deadline lapsed)' : r.Signer;
+    return `<tr${i % 2 === 0 ? ' style="background-color:#f2f2f2;"' : ''}>
+      <td style="padding:8px; border:1px solid #ddd;">Part ${escapeHtml_(r.Part)} · ${escapeHtml_(r.Office)}</td>
+      <td style="padding:8px; border:1px solid #ddd;">${escapeHtml_(who)}<br><span style="color:#777;">${escapeHtml_(r['Signed At'])}</span></td>
+      <td style="padding:8px; border:1px solid #ddd; white-space:nowrap;">${url ? `<a href="${url}" target="_blank">${escapeHtml_(r.Code)}</a>` : escapeHtml_(r.Code)}</td>
+    </tr>`;
+  }).join('');
+  return `<p style="margin-top:20px;"><b>Signatures</b> (each code opens that signature's own verification)</p>
+<table style="width:100%; border-collapse:collapse; font-size:13px;">${rows}</table>`;
 }
