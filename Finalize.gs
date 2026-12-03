@@ -48,6 +48,11 @@ function finalizeClearance_(ref, actor) {
     const qr = sheet.insertImage(qrPngBlob_(qrTarget), 13, 1, Math.max(0, mno - qrSizePx_() - fs_(4)), fs_(2));
     qr.setWidth(qrSizePx_()).setHeight(qrSizePx_()).setAltTextTitle('ECL_QR')
       .setAltTextDescription(`Scan to verify ${ref}`);
+    const caption = ss.getRangeByName('ECL_QR_CAPTION'); // missing on templates built before release-14
+    if (caption) {
+      caption.getCell(1, 1).setValue(verifyBase ? 'Scan to verify this clearance and view the original file online.'
+        : 'Scan to view the original file online.');
+    }
     highlightStage_(ss, 'COMPLETED');
     SpreadsheetApp.flush();
 

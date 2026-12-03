@@ -30,6 +30,8 @@ const FIELD_RANGES = {
   ECL_HDR_III: 'A24:O24',
   ECL_HDR_IV: 'A39:O39',
   ECL_HDR_V: 'A44:O44',
+  ECL_STATEMENT: 'A3:D5', // system statement, top left
+  ECL_QR_CAPTION: 'N5:O5', // under the final QR, top right
 };
 
 /** Labels kept in front of the value in label+value cells. */
@@ -102,6 +104,18 @@ function cleanupTemplate_(ss) {
   Object.keys(FIELD_LABELS).forEach((k) => {
     if (k !== 'ECL_REF') sh.getRange(FIELD_RANGES[k]).setValue(FIELD_LABELS[k]);
   });
+
+  // Header in three parts: system statement (top left) | title (centre) | final QR + caption (top right).
+  // The title rows were merged across the whole width; they now span E:M, leaving A:D for the statement.
+  ['A3:O3', 'A4:O4', 'A5:O5'].forEach((a) => sh.getRange(a).breakApart());
+  sh.getRange('A3:A5').moveTo(sh.getRange('E3'));
+  ['E3:M3', 'E4:M4', 'E5:M5'].forEach((a) => sh.getRange(a).merge());
+  sh.getRange('E5').setVerticalAlignment('top');
+  sh.setRowHeight(5, 68); // room for the caption under the QR
+  sh.getRange('A3:D5').merge().setValue('').setWrap(true).setHorizontalAlignment('left').setVerticalAlignment('top')
+    .setFontFamily('Arial').setFontSize(7).setFontStyle('italic').setFontWeight('normal').setFontColor(ECL.BRAND.NAVY);
+  sh.getRange('N5:O5').merge().setValue('').setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('bottom')
+    .setFontFamily('Arial').setFontSize(7).setFontStyle('italic').setFontWeight('normal').setFontColor(ECL.BRAND.NAVY);
 
   // Reference number, top right (left of where the QR code goes).
   sh.getRange('H2:L2').merge().setHorizontalAlignment('right').setVerticalAlignment('top').setFontSize(9)
@@ -204,6 +218,8 @@ function formatLongDate_(d) {
 /** Fills a fresh copy of the template with the request and signatory names. */
 function fillLiveForm_(ss, req, signatories) {
   setLabeled_(named_(ss, 'ECL_REF'), FIELD_LABELS.ECL_REF, req.ref);
+  const statement = ss.getRangeByName('ECL_STATEMENT'); // missing on templates built before release-14
+  if (statement) statement.getCell(1, 1).setValue(systemStatement_());
   named_(ss, 'ECL_DATE_FILING').setValue(formatLongDate_(req.dateOfFiling))
     .setHorizontalAlignment('center').setFontWeight('bold');
   // The employee's signature: the clearance can only be filed with their approved Notice of Separation.
@@ -234,6 +250,14 @@ function fillLiveForm_(ss, req, signatories) {
   });
 
   highlightStage_(ss, { II: 'CURRENT', III: 'CURRENT', IV: '', V: '' }); // Parts II and III start together
+}
+
+/** Top-left statement on every clearance form. */
+function systemStatement_() {
+  const key = ensureSigningKey_();
+  return 'Generated through the DAP E-Clearance System. Every e-signature is verified by DAP Google sign-in, ' +
+    'time-stamped, and sealed with SHA-256 hash chaining and an RSA-2048 digital signature' +
+    (key ? ` (Key ID ${key.id})` : '') + '. Scan a signature\'s QR to verify it. No wet signature needed.';
 }
 
 /**

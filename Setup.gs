@@ -37,6 +37,14 @@ function checkConfig() {
   if (!ver) problems.push('Without VERIFY_URL, signatures get no QR code on the form (their codes are still printed).');
   if (!String(setting_('LEDGER_CUSTODIAN') || '').trim()) problems.push('Settings → LEDGER_CUSTODIAN is blank, so no nightly ledger fingerprint email is sent.');
   if (!prop_('SIGNING_KEY_ID')) problems.push('No signing key yet. Run setupSigningKey (or setupSystem).');
+  try {
+    const tpl = prop_('TEMPLATE_ID') && SpreadsheetApp.openById(prop_('TEMPLATE_ID'));
+    if (tpl && !tpl.getRangeByName('ECL_STATEMENT')) {
+      problems.push('The template predates the top-left system statement and the QR caption. Run rebuildTemplate.');
+    }
+  } catch (err) {
+    problems.push('Cannot open the template (TEMPLATE_ID). Run rebuildTemplate.');
+  }
   if (demoEnabled_()) {
     const o = demoOverrides_();
     const rows = SIGNATORY_ROWS.filter((r) => r.source === 'directory');

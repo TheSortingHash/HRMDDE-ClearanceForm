@@ -213,6 +213,14 @@ page) and the PDF's SHA-256.
 - `setupSigningKey`: prints the Key ID and public key.
 - `rotateSigningKey`: new key; old signatures stay verifiable under their Key ID.
 
+**System statement (top left of every form, from filing):**
+*"Generated through the DAP E-Clearance System. Every e-signature is verified by DAP Google sign-in, time-stamped,
+and sealed with SHA-256 hash chaining and an RSA-2048 digital signature (Key ID …). Scan a signature's QR to verify
+it. No wet signature needed."*
+Under the final QR (top right), a caption reads *"Scan to verify this clearance and view the original file online."*
+Both need a template built by release-14 or later, so run `rebuildTemplate` once (`checkConfig` warns if you haven't).
+Forms filed on an older template work as before, without the statement.
+
 Signature QRs are about 1.1 cm when printed (41 × 41 modules, about 0.27 mm each). In tests they decoded under
 blur and noise with zxing-cpp. They need a reasonably sharp print: hold the phone about 8–10 cm away. The QR link
 uses the short `script.google.com/macros/s/…` form of VERIFY_URL to keep the code small.
@@ -267,7 +275,7 @@ stay in the DB and on the dashboard. Revoke or ignore them as needed.
 | 2 | Officer Portal and All-Clearances dashboard, routing II → III → IV → V, notations, employee updates, accountability and hold threads, OB extension, admin reopen | Done |
 | 3 | Daily checks: reminders, deemed clearance (Parts II–III), 30-day reminder | Done (`release-02`) |
 | 4 | Final PDF with QR, verification page, revoke | Done (`release-04`) |
-| 5 | Signature ledger: per-signature QR and verification page, RSA signing key, hash chain, nightly fingerprint email | **Ready to test** (`release-12`) |
+| 5 | Signature ledger: per-signature QR and verification page, RSA signing key, hash chain, nightly fingerprint email; system statement and QR caption | **Ready to test** (`release-14`) |
 
 ## Setup (fresh Apps Script project)
 
